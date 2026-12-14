@@ -40,25 +40,28 @@ public sealed class StripePaymentMethodsUtil(IStripeClientUtil client) : IStripe
         var api = await client.Get(cancellationToken);
         return await api.V1.Payment_methods[paymentMethodId].GetAsync(c => { c.QueryParameters = options ?? new(); requestOptions?.Apply(c.Headers); }, cancellationToken);
     }
-    private async ValueTask<List<PaymentMethod>> List(string? customer, StripePaymentMethodType? type, CancellationToken cancellationToken)
+    private async ValueTask<List<PaymentMethod>> List(string? customer, StripePaymentMethodType? type, CancellationToken cancellationToken,
+        List<PaymentMethod>? result = null, bool firstOnly = false)
     {
         var api = await client.Get(cancellationToken);
-        var result = new List<PaymentMethod>();
+        var endpoint = api.V1.Payment_methods;
+        GetPaymentMethodsTypeParameter? filter = type == null ? null : Microsoft.Kiota.Abstractions.Helpers.EnumHelpers.GetEnumValue<GetPaymentMethodsTypeParameter>(type.Value);
         string? cursor = null;
         do
         {
-            var page = await api.V1.Payment_methods.GetAsync(c =>
+            var page = await endpoint.GetAsync(c =>
             {
                 c.QueryParameters.Customer = customer;
-                c.QueryParameters.Type = type == null ? null : Microsoft.Kiota.Abstractions.Helpers.EnumHelpers.GetEnumValue<GetPaymentMethodsTypeParameter>(type.Value);
-                c.QueryParameters.Limit = 100;
+                c.QueryParameters.Type = filter;
+                c.QueryParameters.Limit = firstOnly ? 1 : 100;
                 c.QueryParameters.StartingAfter = cursor;
             }, cancellationToken);
             if (page?.Data is not { Count: > 0 }) break;
-            result.AddRange(page.Data);
-            cursor = page.HasMore == true ? page.Data[^1].Id : null;
+            if (result == null) result = page.Data;
+            else result.AddRange(page.Data);
+            cursor = !firstOnly && page.HasMore == true ? page.Data[^1].Id : null;
         } while (cursor != null);
-        return result;
+        return result ?? [];
     }
 
     public async ValueTask<List<PaymentMethod>?> GetAll(CancellationToken cancellationToken = default) => await List(null, null, cancellationToken);
@@ -67,11 +70,11 @@ public sealed class StripePaymentMethodsUtil(IStripeClientUtil client) : IStripe
     public async ValueTask<List<PaymentMethod>> GetAllByUserIdAndTypes(string userId, List<StripePaymentMethodType> types, CancellationToken cancellationToken = default)
     {
         var result = new List<PaymentMethod>();
-        foreach (var type in types) result.AddRange(await List(userId, type, cancellationToken));
+        foreach (var type in types) await List(userId, type, cancellationToken, result);
         return result;
     }
     public async ValueTask<PaymentMethod?> GetFirstByUserIdAndType(string userId, StripePaymentMethodType type, CancellationToken cancellationToken = default) =>
-        (await List(userId, type, cancellationToken)).FirstOrDefault();
+        (await List(userId, type, cancellationToken, firstOnly: true)).FirstOrDefault();
     public void Dispose() { }
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 }
